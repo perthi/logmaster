@@ -32,6 +32,8 @@
 
 #include  "GLogApplication.h"
 
+#include <algorithm>
+
 #include  <utilities/GDefinitions.h>
 #include  <utilities/GSystem.h>
 #include  <utilities/GConstants.h>
@@ -48,6 +50,36 @@ using namespace GCONSTANTS;
 
 
 using namespace LOGMASTER;
+
+
+static arg_deque::const_iterator
+FindExactArgument(const arg_deque &args, const string &cmd)
+{
+    return std::find_if(args.begin(), args.end(), [ &cmd ](const arg_ptr &arg) {
+        return arg->GetCommand() == cmd;
+    });
+}
+
+
+static arg_deque::const_iterator
+FindArgument(const arg_deque &args, const string &cmd)
+{
+    // Prefer an explicitly registered spelling before trimming a lookup.
+    const auto exact = FindExactArgument(args, cmd);
+    if (exact != args.end())
+    {
+        return exact;
+    }
+
+    constexpr auto whitespace = " \t\n\r\f\v";
+    const auto first = cmd.find_first_not_of(whitespace);
+    const auto last = cmd.find_last_not_of(whitespace);
+    if (first == string::npos || (first == 0 && last + 1 == cmd.size()))
+    {
+        return args.end();
+    }
+    return FindExactArgument(args, cmd.substr(first, last - first + 1));
+}
 
 
 GLogApplication::GLogApplication(const bool init)
@@ -143,14 +175,11 @@ GLogApplication::SetColor( const string &cmnd, const string & args_s, const vect
 void 
 GLogApplication::SetCallBackFunction(const string &cmd, callback_t funct)
 {
-    for (size_t i = 0; i < fArgs.size(); i++)
+    if (auto arg = GetArgument(cmd))
     {
-        if (fArgs.at(i)->GetCommand() == cmd)
-        {
-            fArgs.at(i)->SetValidationFunction(funct);
-            G_INFO( "Successfully set new validation function" );
-            return;
-        }
+        arg->SetValidationFunction(funct);
+        G_INFO( "Successfully set new validation function" );
+        return;
     }
     G_FATAL("Could not set call back function, unknown command %s", cmd.c_str() );
 }
@@ -245,7 +274,8 @@ GLogApplication::AddArgument( const arg_ptr &arg, eDUP_STRATEGY strategy )
 {
     if (arg != nullptr)
     {
-        if (HasCommand(arg->GetCommand()) == false)
+        const auto existing = FindExactArgument(fArgs, arg->GetCommand());
+        if (existing == fArgs.end())
         {
             fArgs.push_back(arg);
         }
@@ -254,17 +284,14 @@ GLogApplication::AddArgument( const arg_ptr &arg, eDUP_STRATEGY strategy )
             switch (strategy)
             {
             case eDUP_STRATEGY::THROW_EXEPTION:
-                if (HasCommand(arg->GetCommand()) == true)
-                {
-                    INVALID_ARGUMENT_EXCEPTION("argument %s already exists", arg->GetCommand().c_str());
-                }
+                INVALID_ARGUMENT_EXCEPTION("argument %s already exists", arg->GetCommand().c_str());
                 break;
             case eDUP_STRATEGY::IGNORE_DUPLICATE:
                 G_WARNING("Cannot add argument %s that already exists", arg->GetCommand().c_str());
                 break;
             case  eDUP_STRATEGY::REPLACE_DUPLICATE:
                 G_WARNING("Replacing argument: %s", arg->GetCommand().c_str());
-                RemoveArgument(arg->GetCommand());
+                fArgs.erase(existing);
                 fArgs.push_back(arg);
             default:
                 break;
@@ -294,29 +321,19 @@ GLogApplication::AddArguments( const arg_deque  &args)
 arg_ptr 
 GLogApplication::GetArgument(const string &cmd)
 {
-    for (size_t i = 0; i < fArgs.size(); i++)
-    {
-        if (cmd == fArgs.at(i)->GetCommand())
-        {   
-            return fArgs.at(i);
-        }
-    }
-    return nullptr;
+    const auto it = FindArgument(fArgs, cmd);
+    return it == fArgs.end() ? nullptr : *it;
 }
 
 
 void  
 GLogApplication::RemoveArgument( const string &cmd )
 {
-    for (auto it = fArgs.begin(); it != fArgs.end(); it++)
-    {   
-        if ((*it)->GetCommand() == cmd)
-        {
-            fArgs.erase(it);
-            return;
-        }
+    const auto it = FindArgument(fArgs, cmd);
+    if (it != fArgs.end())
+    {
+        fArgs.erase(it);
     }
-
 }
 
 
@@ -338,29 +355,18 @@ bool
  bool
  GLogApplication::HasCommand( const arg_deque &args, const string &cmd )
  {   
-    for (uint16_t i = 0; i < args.size(); i++)
-    {
-        if(args.at(i)->GetCommand() == cmd )
-        {
-            return true;
-        }
-    }
-    return false;
+    return FindArgument(args, cmd) != args.end();
  }
 
 
 int 
 GLogApplication::SetMandatory(const string &cmd)
 {
-    for (size_t i = 0; i < fArgs.size(); i++)
+    if (auto arg = GetArgument(cmd))
     {
-        if (cmd == fArgs.at(i)->GetCommand())
-        {
-            fArgs.at(i)->SetMandatory();
-            return 0;
-        }
+        arg->SetMandatory();
+        return 0;
     }
-
     return -1;
 }
 
@@ -368,13 +374,10 @@ GLogApplication::SetMandatory(const string &cmd)
 int 
 GLogApplication::SetOptional(const string &cmd )
 {
-    for (size_t i = 0; i < fArgs.size(); i++)
+    if (auto arg = GetArgument(cmd))
     {
-        if (cmd == fArgs.at(i)->GetCommand())
-        {
-            fArgs.at(i)->SetOptional();
-            return 0;
-        }
+        arg->SetOptional();
+        return 0;
     }
     return -1;
 }
@@ -383,15 +386,8 @@ GLogApplication::SetOptional(const string &cmd )
 bool 
 GLogApplication::IsMandatory(const string &cmd) const
 {
-    for (size_t i = 0; i < fArgs.size(); i++)
-    {
-        if (cmd == fArgs.at(i)->GetCommand())
-        {
-            return  fArgs.at(i)->IsMandatory();
-        }
-    }
-
-    return false;
+    const auto it = FindArgument(fArgs, cmd);
+    return it != fArgs.end() && (*it)->IsMandatory();
 }
 
 
