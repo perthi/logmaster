@@ -35,6 +35,79 @@ TEST_F(TestGLogApplication, get_argument )
 
 
 
+TEST_F(TestGLogApplication, command_name_whitespace)
+{
+    bool write = false;
+    auto arg = std::make_shared<bool_arg>("-msc-ctrl-mode-write", &write, fgkMANDATORY);
+    g->AddArgument(arg);
+
+    EXPECT_EQ(0, g->SetOptional("  -msc-ctrl-mode-write"));
+    EXPECT_TRUE(arg->IsOptional());
+
+    const string padded = "\t -msc-ctrl-mode-write \r\n";
+    EXPECT_EQ(0, g->SetMandatory(padded));
+    EXPECT_TRUE(arg->IsMandatory());
+    EXPECT_TRUE(g->IsMandatory(padded));
+    EXPECT_FALSE(g->IsOptional(padded));
+    EXPECT_EQ(arg, g->GetArgument(padded));
+    EXPECT_TRUE(g->HasCommand(padded));
+
+    EXPECT_EQ(0, g->SetOptional("-msc-ctrl-mode-write\f\v"));
+    EXPECT_TRUE(g->IsOptional("-msc-ctrl-mode-write"));
+    EXPECT_EQ("-msc-ctrl-mode-write", arg->GetCommand());
+    EXPECT_FALSE(write);
+
+    g->RemoveArgument(padded);
+    EXPECT_FALSE(g->HasCommand("-msc-ctrl-mode-write"));
+}
+
+
+TEST_F(TestGLogApplication, unknown_command_names)
+{
+    ASSERT_EQ(0, g->SetMandatory("-loglevel"));
+    for (const auto cmd : { "", " \t\n", " -unknown ", " -log ", " -log level ", " -Loglevel " })
+    {
+        SCOPED_TRACE(cmd);
+        EXPECT_FALSE(g->HasCommand(cmd));
+        EXPECT_EQ(nullptr, g->GetArgument(cmd));
+        EXPECT_EQ(-1, g->SetMandatory(cmd));
+        EXPECT_EQ(-1, g->SetOptional(cmd));
+        EXPECT_TRUE(g->IsMandatory("-loglevel"));
+    }
+}
+
+
+TEST_F(TestGLogApplication, prefer_exact_command_name)
+{
+    const auto original = g->GetArgument("-loglevel");
+    auto padded = std::make_shared<bool_arg>(" -loglevel", nullptr);
+    g->AddArgument(padded, eDUP_STRATEGY::REPLACE_DUPLICATE);
+
+    EXPECT_EQ(original, g->GetArgument("-loglevel"));
+    EXPECT_EQ(padded, g->GetArgument(" -loglevel"));
+    g->RemoveArgument(" -loglevel");
+    EXPECT_EQ(original, g->GetArgument(" -loglevel"));
+}
+
+
+TEST_F(TestGLogApplication, exact_blank_command_names)
+{
+    auto empty = std::make_shared<bool_arg>("", nullptr);
+    auto blanks = std::make_shared<bool_arg>(" \t", nullptr);
+    g->AddArgument(empty).AddArgument(blanks);
+
+    EXPECT_EQ(empty, g->GetArgument(""));
+    EXPECT_EQ(blanks, g->GetArgument(" \t"));
+    EXPECT_EQ(nullptr, g->GetArgument("\n"));
+
+    g->RemoveArgument(" \t");
+    EXPECT_FALSE(g->HasCommand(" \t"));
+    EXPECT_EQ(empty, g->GetArgument(""));
+    g->RemoveArgument("");
+    EXPECT_FALSE(g->HasCommand(""));
+}
+
+
 TEST_F(TestGLogApplication,   remove_argument )
 {
     try
